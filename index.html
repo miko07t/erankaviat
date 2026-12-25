@@ -18,8 +18,9 @@ header{padding:8px 10px;background:var(--wood);color:var(--gold);font:18px "IM F
 .bar span{position:relative;display:block;text-align:center;font:700 12px/20px Alegreya,serif;color:#fff;white-space:nowrap;text-shadow:1px 1px 0 #000}
 #b-water i{background:#2f86c9}#b-food i{background:#b4641f}#b-hands i{background:#4d7a32}
 .bar.low{animation:pulse 1s infinite alternate}@keyframes pulse{to{box-shadow:0 0 0 3px #e0362a}}
-.parchment .leaflet-tile{filter:sepia(.9) saturate(.75) contrast(1.05) brightness(.95)}
-.parchment .leaflet-tile-pane::after{content:"";position:fixed;inset:-2000px;background:radial-gradient(circle,#e8cf9000 20%,#8a5a2b33);pointer-events:none}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
+.chip{display:inline-flex;align-items:center;gap:3px;background:#fff6dc;border:1px solid #8a6a3a;border-radius:12px;padding:1px 8px 1px 4px;font-size:13px}
+.chip.bad{background:#f6d5c8;border-color:#b3341f;color:#7a1c0c}
 nav button .ico{margin:0 auto 2px;width:28px;height:28px}
 h3{font:18px "IM Fell English SC",Georgia,serif;margin:14px 0 4px;border-bottom:3px solid var(--ink)}
 #map{flex:1;min-height:0;background:#3b4a2c}
@@ -441,9 +442,9 @@ function openZones() {
 }
 // Piirtää avatut alueet, esineet ja maahan lasketut kasat kartalle
 let layer, tiles, tileKind;
-const MAPS = [["satelliitti","Satelliitti (Esri)"],["mml","Ilmakuva (Maanmittauslaitos)"],["pergamentti","Pergamenttikartta"],["tavallinen","Tavallinen kartta"]];
+const MAPS = [["arcade","Arcade"],["satelliitti","Satelliitti (Esri)"],["mml","Ilmakuva (Maanmittauslaitos)"],["tavallinen","Tavallinen kartta"]];
 const mmlKey = () => String(S.my.mmlKey || "").trim();
-function mapKind() { const k = S.my.Kartta || "satelliitti"; return k === "mml" && !mmlKey() ? "satelliitti" : k; }
+function mapKind() { let k = S.my.Kartta || "arcade"; if (k === "pergamentti") k = "arcade"; return k === "mml" && !mmlKey() ? "arcade" : k; }
 function syncTiles() {
   const kind = mapKind(), id = kind + mmlKey(); if (tileKind === id) return;
   tileKind = id; tiles?.remove();
@@ -451,10 +452,130 @@ function syncTiles() {
   if (kind === "mml") tiles = L.tileLayer(`https://avoin-karttakuva.maanmittauslaitos.fi/avoin/wmts/1.0.0/ortokuva/default/WGS84_Pseudo-Mercator/{z}/{y}/{x}.jpg?api-key=${encodeURIComponent(mmlKey())}`,
     { maxZoom:19, maxNativeZoom:16, attribution:"Ilmakuva © Maanmittauslaitos (CC BY 4.0) · Alueet © OpenStreetMap" }).on("tileerror", () => say("Maanmittauslaitoksen kuva ei latautunut. Tarkista API-avain."));
   else if (kind === "satelliitti") tiles = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom:19, maxNativeZoom:18, attribution:"Kuvat © Esri, Maxar, Earthstar Geographics · Alueet © OpenStreetMap" });
+  else if (kind === "arcade") tiles = arcadeLayer();
   else tiles = osm();
-  map.getContainer().classList.toggle("parchment", kind === "pergamentti");
   tiles.addTo(map);
 }
+// ---------- Arcade-kartta: piirretään itse OpenFreeMapin vektoriaineistosta ----------
+function readPbf(buf, fn) {   // pieni protobuf-lukija
+  let i = 0; const num = () => { let v = 0, m = 1, b; do { b = buf[i++]; v += (b & 127) * m; m *= 128; } while (b & 128); return v; };
+  while (i < buf.length) { const k = num(), field = Math.floor(k / 8), type = k % 8;
+    if (type === 0) fn(field, num()); else if (type === 2) { const n = num(); fn(field, buf.subarray(i, i + n)); i += n; } else i += type === 1 ? 8 : 4; }
+}
+const packed = b => { const out = []; let v = 0, m = 1; for (const x of b) { v += (x & 127) * m; if (x & 128) m *= 128; else { out.push(v); v = 0; m = 1; } } return out; };
+function decodeTile(buf) {
+  const layers = {}, text = new TextDecoder();
+  readPbf(buf, (f, lb) => { if (f !== 3) return;
+    const L_ = { extent:4096, keys:[], values:[], raw:[] }; let name = "";
+    readPbf(lb, (g, v) => { if (g === 1) name = text.decode(v); else if (g === 2) L_.raw.push(v); else if (g === 3) L_.keys.push(text.decode(v));
+      else if (g === 4) { let val = null; readPbf(v, (h, x) => { if (h === 1) val = text.decode(x); }); L_.values.push(val); } else if (g === 5) L_.extent = v; });
+    layers[name] = { extent:L_.extent, features:L_.raw.map(fb => {
+      let tags = [], type = 0, cmds = [];
+      readPbf(fb, (g, v) => { if (g === 2) tags = packed(v); else if (g === 3) type = v; else if (g === 4) cmds = packed(v); });
+      const rings = []; let x = 0, y = 0, ring;
+      for (let i = 0; i < cmds.length;) { const c = cmds[i] & 7, n = cmds[i++] >> 3;
+        if (c === 7) { ring?.push(ring[0]); continue; }
+        for (let k = 0; k < n; k++) { const dx = cmds[i++], dy = cmds[i++]; x += (dx >>> 1) ^ -(dx & 1); y += (dy >>> 1) ^ -(dy & 1); if (c === 1) rings.push(ring = []); ring.push([x, y]); } }
+      let cls = ""; for (let i = 0; i < tags.length; i += 2) if (L_.keys[tags[i]] === "class") cls = L_.values[tags[i + 1]];
+      return { type, cls, rings };
+    }) };
+  });
+  return layers;
+}
+let tileUrl = null; const tileCache = new Map();
+async function vectorTile(z, x, y) {
+  const key = `${z}/${x}/${y}`;
+  if (!tileCache.has(key)) {
+    tileCache.set(key, (async () => {
+      tileUrl ??= fetch("https://tiles.openfreemap.org/planet").then(r => r.json()).then(j => j.tiles[0]);
+      const url = (await tileUrl).replace("{z}", z).replace("{x}", x).replace("{y}", y), res = await fetch(url);
+      if (!res.ok) throw new Error(res.status);
+      return decodeTile(new Uint8Array(await res.arrayBuffer()));
+    })().catch(e => { tileCache.delete(key); tileUrl = null; throw e; }));
+    if (tileCache.size > 40) tileCache.delete(tileCache.keys().next().value);
+  }
+  return tileCache.get(key);
+}
+const rnd = (a, b, c) => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c, 2246822507); h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
+// Peltokuvio: vinot vaot, tähkätupsut ja kokkareet
+let fieldTile = null;
+function fieldPattern() {
+  if (fieldTile) return fieldTile;
+  const c = document.createElement("canvas"); c.width = c.height = 96; const g = c.getContext("2d");
+  g.fillStyle = "#9a7b3c"; g.fillRect(0, 0, 96, 96);
+  for (let k = -96; k < 192; k += 12) {
+    g.strokeStyle = "#7d6029"; g.lineWidth = 3.5; g.beginPath(); g.moveTo(k, 0); g.lineTo(k + 96, 96); g.stroke();
+    g.strokeStyle = "#b8974f"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(k + 4, 0); g.lineTo(k + 100, 96); g.stroke();
+  }
+  for (let i = 0; i < 70; i++) { const x = 4 + rnd(i, 1, 7) * 88, y = 6 + rnd(i, 2, 7) * 86;
+    if (i % 3) { g.fillStyle = i % 2 ? "#caa958" : "#66501f"; g.fillRect(x, y, 2, 2); }
+    else { g.strokeStyle = "#d2b25c"; g.lineWidth = 1.2; g.beginPath(); g.moveTo(x - 2, y - 4); g.lineTo(x, y); g.lineTo(x + 2, y - 4); g.moveTo(x, y); g.lineTo(x, y - 5); g.stroke(); } }
+  return fieldTile = c;
+}
+function drawTree(g, x, y, s, pine, dark) {
+  g.strokeStyle = "#2a2413"; g.lineWidth = Math.max(.6, s * .07);
+  g.fillStyle = "#00000030"; g.beginPath(); g.ellipse(x + s * .12, y, s * .38, s * .12, 0, 0, 7); g.fill();
+  g.fillStyle = "#5a3a1c"; g.fillRect(x - s * .07, y - s * .25, s * .14, s * .25);
+  if (pine) { g.fillStyle = dark ? "#33481f" : "#41572a"; g.beginPath(); g.moveTo(x, y - s * 1.35);
+    for (const [dx, dy] of [[.25,.98],[.12,.98],[.36,.68],[.22,.68],[.48,.24],[-.48,.24],[-.22,.68],[-.36,.68],[-.12,.98],[-.25,.98]]) g.lineTo(x + dx * s, y - dy * s);
+    g.closePath(); g.fill(); g.stroke(); }
+  else { g.fillStyle = dark ? "#566a2c" : "#69782f"; g.beginPath(); g.ellipse(x, y - s * .68, s * .37, s * .5, 0, 0, 7); g.fill(); g.stroke(); }
+}
+function drawRock(g, x, y, s) {
+  g.fillStyle = "#6c6253"; g.strokeStyle = "#2f2a20"; g.lineWidth = Math.max(.6, s * .09);
+  g.beginPath(); g.moveTo(x - s * .5, y); g.quadraticCurveTo(x - s * .3, y - s * .55, x + s * .05, y - s * .45); g.quadraticCurveTo(x + s * .5, y - s * .4, x + s * .5, y); g.closePath(); g.fill(); g.stroke();
+}
+function drawArcade(canvas, layers, coords, ratio) {
+  const g = canvas.getContext("2d"), dz = Math.max(0, coords.z - 14), size = 256, n = 2 ** dz;
+  const ox = (coords.x % n) * size, oy = (coords.y % n) * size;   // tämän ruudun kohta aineistoruudussa
+  const wx = coords.x * size, wy = coords.y * size;               // maailman pikselit, jotta kuviot jatkuvat saumatta
+  const zoom = Math.min(1.2, Math.max(.3, 2 ** (coords.z - 18)));
+  g.setTransform(ratio, 0, 0, ratio, 0, 0); g.fillStyle = "#9d8a62"; g.fillRect(0, 0, size, size);
+  const path = (layer, test) => { const p = new Path2D(), l = layers[layer]; if (!l) return p;
+    const k = size * n / l.extent;
+    for (const f of l.features) if (test(f)) for (const r of f.rings) r.forEach(([x, y], i) => p[i ? "lineTo" : "moveTo"](x * k - ox, y * k - oy));
+    return p; };
+  const fill = (p, style) => { g.fillStyle = style; g.fill(p); };
+  const area = f => f.type === 3;
+  fill(path("landuse", f => area(f) && ["residential","commercial","industrial","farmyard"].includes(f.cls)), "#a89266");
+  fill(path("landcover", f => area(f) && f.cls === "grass"), "#8b8a52");
+  const field = path("landcover", f => area(f) && f.cls === "farmland"), pat = g.createPattern(fieldPattern(), "repeat");
+  g.save(); g.clip(field); g.translate(-(wx % 96), -(wy % 96)); g.fillStyle = pat; g.fillRect(0, 0, size + 96, size + 96); g.restore();
+  g.strokeStyle = "#6b5126"; g.lineWidth = 1.5; g.stroke(field);
+  const wood = path("landcover", f => area(f) && f.cls === "wood"), rock = path("landcover", f => area(f) && f.cls === "rock"), swamp = path("landcover", f => area(f) && f.cls === "wetland");
+  fill(wood, "#73773f"); fill(swamp, "#79784e"); fill(rock, "#857a69");
+  const water = path("water", area); fill(water, "#4f7d80"); g.strokeStyle = "#3a5353"; g.lineWidth = 2.5; g.stroke(water);
+  // koristeet kiinteässä ruudukossa, joka jatkuu ruudusta toiseen
+  const scatter = (p, step, salt, draw) => { const m = 40;
+    for (let j = Math.floor((wy - m) / step); j <= (wy + size + m) / step; j++) for (let i = Math.floor((wx - m) / step); i <= (wx + size + m) / step; i++) {
+      const x = (i + .15 + rnd(i, j, salt) * .7) * step - wx, y = (j + .15 + rnd(i, j, salt + 1) * .7) * step - wy;
+      if (g.isPointInPath(p, x * ratio, y * ratio)) draw(x, y, rnd(i, j, salt + 2)); } };
+  scatter(water, 34 * zoom + 8, 11, (x, y) => { const w = 7 * zoom + 2; g.strokeStyle = "#9fc0b8"; g.lineWidth = 1.2; g.beginPath(); g.moveTo(x - w, y); g.quadraticCurveTo(x - w / 2, y - w / 2, x, y); g.quadraticCurveTo(x + w / 2, y + w / 2, x + w, y); g.stroke(); });
+  scatter(rock, 32 * zoom + 6, 21, (x, y, r) => drawRock(g, x, y, (10 + r * 8) * zoom + 2));
+  scatter(swamp, 26 * zoom + 6, 41, (x, y) => { g.strokeStyle = "#3f4a22"; g.lineWidth = 1.2; g.beginPath(); for (const d of [-3, 0, 3]) { g.moveTo(x, y); g.lineTo(x + d, y - 7 * zoom - 2); } g.stroke(); });
+  scatter(wood, 27 * zoom + 5, 31, (x, y, r) => drawTree(g, x, y, (12 + r * 7) * zoom + 5, r < .65, r < .3));
+  const line = (p, color, width, dash = []) => { g.strokeStyle = color; g.lineWidth = width; g.lineCap = "round"; g.lineJoin = "round"; g.setLineDash(dash); g.stroke(p); g.setLineDash([]); };
+  line(path("waterway", f => f.type === 2), "#4f7d80", 5 * zoom + 1);
+  const small = path("transportation", f => f.type === 2 && ["path","track"].includes(f.cls));
+  const big = path("transportation", f => f.type === 2 && !["path","track","rail","transit","ferry"].includes(f.cls));
+  line(small, "#b7a577", 12 * zoom + 2); line(small, "#6a4724", 4 * zoom + 1, [10 * zoom + 2, 8 * zoom + 2]);
+  line(big, "#5d4526", 22 * zoom + 3); line(big, "#c3ae7c", 18 * zoom + 2); line(big, "#8a6c40", 2 * zoom + .5, [8, 10]);
+  line(path("transportation", f => f.cls === "rail"), "#3b3026", 4 * zoom + 1, [6, 3]);
+  const house = path("building", area), shadow = new Path2D(); shadow.addPath(house, new DOMMatrix().translate(3 * zoom, 4 * zoom));
+  fill(shadow, "#00000040"); fill(house, "#74341f"); g.strokeStyle = "#2b1b0e"; g.lineWidth = 1.5; g.stroke(house);
+}
+function arcadeLayer() {
+  const layer = L.gridLayer({ maxZoom:19, attribution:'<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://openmaptiles.org">OpenMapTiles</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
+  layer.createTile = (coords, done) => {
+    const canvas = document.createElement("canvas"), ratio = Math.min(2, devicePixelRatio || 1); canvas.width = canvas.height = 256 * ratio;
+    const dz = Math.max(0, coords.z - 14), n = 2 ** coords.z, x = ((coords.x % n) + n) % n;
+    vectorTile(coords.z - dz, x >> dz, coords.y >> dz).then(t => { drawArcade(canvas, t, { x, y:coords.y, z:coords.z }, ratio); done(null, canvas); })
+      .catch(e => { say("Arcade-karttaa ei saatu ladattua. Voit vaihtaa karttaa Asetuksissa."); done(e, canvas); });
+    return canvas;
+  };
+  return layer;
+}
+
 // Alueen esinemäärä 1–5: arvotaan alueen ja päivän perusteella, joten sen voi näyttää etukäteen
 function hash(t) { let h = 2166136261; for (const c of t) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
   h = Math.imul(h ^ h >>> 16, 2246822507); h = Math.imul(h ^ h >>> 13, 3266489909); return ((h ^ h >>> 16) >>> 0) / 4294967296; }
@@ -844,6 +965,10 @@ function mark(b) { if (map) L.marker(b.p, { icon:sprite(b.name, 40), title:b.nam
 S.built.forEach(mark);
 
 // ---------- Näkymät ----------
+const chip = (name, text, bad) => `<span class="chip${bad ? " bad" : ""}">${icon(name, 20)}${esc(text)}</span>`;
+function recipeChips(r, t) {   // t = käytettävissä olevat tavarat; puuttuvat punaisella
+  return parts(r).map(([a, n]) => chip(a, `${n} ${a}`, t && (t[a] || 0) < n)).join("") + list(r.Vaatii).map(x => chip(x, "vaatii " + x, t && !has(x))).join("");
+}
 const TABS = ["Alue","Tavarat","Rakenna","Asetukset"];
 const row = (left, sub, act, arg, label) => `<div class="row">${icon(left.split(" × ")[0])}<div>${esc(left)}${sub ? `<small>${esc(sub)}</small>` : ""}</div>${act ? `<button data-act="${act}" data-arg="${esc(arg)}">${label}</button>` : ""}</div>`;
 function render() {
@@ -885,7 +1010,7 @@ function render() {
     for (const [title, built] of [["Valmistettavat", false], ["Rakennettavat", true]]) {
       h += `<h3>${title}</h3>`;
       C.recipes.forEach((r, i) => { if ((r.Tyyppi === "rakennelma") !== built) return; const m = pos ? missing(r) : ["sijainti"];
-        h += row(r.Tuote, clock(craftTime(r)) + " · " + parts(r).map(([a, n]) => `${n} ${a}`).join(" + ") + (m.length ? ` · puuttuu: ${m.join(", ")}` : ""), m.length ? "" : "craft", i, "Tee"); });
+        h += `<div class="row">${icon(r.Tuote)}<div>${esc(r.Tuote)}<small>${clock(craftTime(r))}</small><div class="chips">${recipeChips(r, stock() )}</div></div>${m.length ? "" : `<button data-act="craft" data-arg="${i}">Tee</button>`}</div>`; });
     }
   } else {
     h += `<h3>Käyttäjä</h3><div class="row"><div>Nyt: ${esc(accounts.current)}<small>Tallentuu tähän puhelimeen ja selaimeen</small></div></div>`;
@@ -894,7 +1019,7 @@ function render() {
     h += "<h3>Äänet</h3>";
     for (const k of ["Musiikin voimakkuus","Askelten voimakkuus","Uuden alueen voimakkuus","Noston voimakkuus"])
       h += `<label class="row"><div>${k}</div><input type="range" data-set="${k}" data-f="100" min="0" max="100" step="5" value="${Math.round(volume(k) * 100)}"></label>`;
-    h += `<h3>Kartta</h3><div class="row"><div>Karttapohja</div><select id="maptype">${MAPS.map(([v, n]) => `<option value="${v}" ${(S.my.Kartta || "satelliitti") === v ? "selected" : ""}>${n}</option>`).join("")}</select></div>`;
+    h += `<h3>Kartta</h3><div class="row"><div>Karttapohja</div><select id="maptype">${MAPS.map(([v, n]) => `<option value="${v}" ${(S.my.Kartta && S.my.Kartta !== "pergamentti" ? S.my.Kartta : "arcade") === v ? "selected" : ""}>${n}</option>`).join("")}</select></div>`;
     h += `<div class="row"><input id="mmlkey" placeholder="Maanmittauslaitoksen API-avain" value="${esc(mmlKey())}" autocomplete="off"></div><small>Ilmakuva vaatii ilmaisen avaimen. Luo se osoitteessa omatili.maanmittauslaitos.fi. Avain tallentuu vain tähän puhelimeen.</small>`;
     h += "<h3>Säädöt</h3>";
     for (const [k, name, def, min, max, f = 1] of OPTIONS)
@@ -924,14 +1049,14 @@ function bookHtml() {
     const info = [], made = C.recipes.filter(r => r.Tuote === n), animal = C.animals.find(a => a["Eläin"] === n);
     if (C.size[n]) info.push("Koko: " + C.size[n]);
     for (const x of C.spawn.filter(x => x.Esine === n)) info.push(`Löytyy: ${x.Alue}, osuus ${Math.round(num(x.Perus)*1000)/10} %${x["Työkalu"] ? ", vaatii: " + x["Työkalu"] : ""}`);
-    for (const r of made) info.push(`Valmistus: ${parts(r).map(([a, k]) => `${k} ${a}`).join(" + ")}${num(r.Tulos) > 1 ? " → " + r.Tulos + " kpl" : ""}${r.Vaatii ? " (vaatii: " + r.Vaatii + ")" : ""}`);
+    for (const r of made) info.push({ html:`Valmistus${num(r.Tulos) > 1 ? " (" + esc(r.Tulos) + " kpl)" : ""}: ${recipeChips(r)}` });
     const uses = [...new Set(C.recipes.filter(r => parts(r).some(([a]) => a === n) || list(r.Vaatii).includes(n)).map(r => r.Tuote))];
-    if (uses.length) info.push("Tarvitaan: " + uses.join(", "));
+    if (uses.length) info.push({ html:"Tarvitaan: " + uses.map(u => chip(u, u)).join("") });
     const from = [...new Set(C.drops.filter(d => (d.Esine === "Luut" ? "Märät luut" : d.Esine) === n).map(d => d["Eläin"]))];
     if (from.length) info.push("Saadaan eläimistä: " + from.join(", "));
     if (C.cap[n]) info.push(`Tilaa: ${C.cap[n].Pieni} pientä, ${C.cap[n].Keski} keskikokoista tai ${C.cap[n].Iso} isoa`);
     if (animal) info.push(`Eläin: ${animal.Alue}, pakenee ${animal["Pakonopeus km/h"]} km/h. Antaa: ${C.drops.filter(d => d["Eläin"] === n).map(d => d.Esine).join(", ")}`);
-    return `<div class="row entry">${icon(n)}<div>${esc(n)}${info.map(i => `<small>${esc(i)}</small>`).join("")}</div></div>`;
+    return `<div class="row entry">${icon(n)}<div>${esc(n)}${info.map(i => i.html ? `<div class="chips">${i.html}</div>` : `<small>${esc(i)}</small>`).join("")}</div></div>`;
   };
   return GROUPS.map((title, g) => { const items = names.filter(n => group(n) === g);
     return items.length ? `<section><h3>${title}</h3>${items.map(entry).join("")}</section>` : ""; }).join("");
@@ -969,7 +1094,7 @@ document.addEventListener("change", async e => {
     lastHtml = ""; save(); syncMap(); render(); return;
   }
   if (e.target.id === "carry") carry(e.target.value);
-  if (e.target.id === "maptype") { S.my.Kartta = e.target.value; save(); syncMap(); if (e.target.value === "mml" && !mmlKey()) say("Lisää ensin API-avain alle. Siihen asti näkyy satelliittikuva."); }
+  if (e.target.id === "maptype") { S.my.Kartta = e.target.value; save(); syncMap(); if (e.target.value === "mml" && !mmlKey()) say("Lisää ensin API-avain alle. Siihen asti näkyy Arcade-kartta."); }
   if (e.target.id === "mmlkey") { S.my.mmlKey = e.target.value.trim(); save(); syncMap(); }
   if (e.target.id !== "file" || !e.target.files[0]) return;
   try {
