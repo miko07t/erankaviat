@@ -20,6 +20,12 @@ header{padding:8px 10px;background:var(--wood);color:var(--gold);font:18px "IM F
 .bar.low{animation:pulse 1s infinite alternate}@keyframes pulse{to{box-shadow:0 0 0 3px #e0362a}}
 .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
 .chip{display:inline-flex;align-items:center;gap:3px;background:#fff6dc;border:1px solid #8a6a3a;border-radius:12px;padding:1px 8px 1px 4px;font-size:13px}
+.bag{margin:8px 0}.grid{display:flex;flex-wrap:wrap}
+.slot{box-sizing:border-box;padding:2px;flex-grow:0;flex-shrink:0}
+.slot>div{height:58px;border:2px dashed #a8874f;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden}
+.slot.full>div{border-style:solid;border-color:#6b4a22;background:#fff6dc}
+.slot span{font-size:10px;line-height:1.1;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dur{height:6px;background:#d9c59a;border-radius:3px;margin-top:2px}.dur i{display:block;height:100%;border-radius:3px;background:#4d7a32}
 .chip.bad{background:#f6d5c8;border-color:#b3341f;color:#7a1c0c}
 nav button .ico{margin:0 auto 2px;width:28px;height:28px}
 h3{font:18px "IM Fell English SC",Georgia,serif;margin:14px 0 4px;border-bottom:3px solid var(--ink)}
@@ -121,24 +127,24 @@ Merivesi|Meri|0.5|1|||5
 Peruna|Pelto|0.1|0.2|||5
 Vilja|Pelto|0.1|0.2|||5
 Puuvilla|Pelto|0.1|0.2|||5`)],
-PeliReseptit: [["Tuote","Tyyppi","Tulos","Aine1","Määrä1","Aine2","Määrä2","Aine3","Määrä3","Vaatii","Aika min"], ...rows(`
-Puukko|työkalu|1|Märät luut|1||||||10
-Puukko|työkalu|1|Kuivat luut|1||||||10
-Hakku|työkalu|1|Pieni kivi|2|Keppi|1|Naru|1|Työpöytä|20
+PeliReseptit: [["Tuote","Tyyppi","Tulos","Aine1","Määrä1","Aine2","Määrä2","Aine3","Määrä3","Vaatii","Aika min","Kestävyys"], ...rows(`
+Puukko|työkalu|1|Märät luut|1||||||10|5
+Puukko|työkalu|1|Kuivat luut|1||||||10|10
+Hakku|työkalu|1|Pieni kivi|2|Keppi|1|Naru|1|Työpöytä|20|20
 Naru|materiaali|1|Juuret|1|||||Puukko|5
 Naru|materiaali|1|Puun kuori|1|||||Puukko|5
 Kori|väline|1|Risut|5||||||30
 Työpöytä|rakennelma|1|Keppi|10|Naru|15||||60
 Arkku|rakennelma|1|Keppi|10|Risut|10|Naru|10|Työpöytä|90
-Kirves|työkalu|1|Kivi|1|Naru|1|Keppi|1|Työpöytä|20
+Kirves|työkalu|1|Kivi|1|Naru|1|Keppi|1|Työpöytä|20|20
 Kangas|materiaali|1|Puuvilla|5||||||30
 Reppu|väline|1|Nahka|5|Tikku|2|Naru|2||60
 Rinkka|väline|1|Kangas|8|Puu|2||||90
 Kärry|väline|1|Puu|10||||||180
 Nuotio|rakennelma|1|Keppi|5|Rasva|1||||10
-Palkeet|työkalu|1|Nahka|1|Tikku|3|Naru|1|Työpöytä|45
+Palkeet|työkalu|1|Nahka|1|Tikku|3|Naru|1|Työpöytä|45|30
 Sahanterä|materiaali|1|Rauta|2|||||Nuotio, Palkeet|60
-Saha|työkalu|1|Sahanterä|1|Keppi|1|||Työpöytä|20
+Saha|työkalu|1|Sahanterä|1|Keppi|1|||Työpöytä|20|20
 Lauta|materiaali|4|Tukki|1|||||Saha|20
 Jauho|materiaali|1|Vilja|3||||||10
 Leipä|materiaali|1|Jauho|1|Juomavesi|1|||Nuotio|40
@@ -257,8 +263,11 @@ const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } ca
 let sheets = load("asetukset", null) || DEFAULTS;
 const accounts = load("tilit", { current:"Pelaaja", list:["Pelaaja"] });
 const KEY = accounts.current === "Pelaaja" ? "peli" : "peli:" + accounts.current;
-const S = Object.assign({ inv:{}, tools:[], built:[], carry:"Kädet", owned:["Kädet"], piles:[], zones:{} }, load(KEY, {}));
+const S = Object.assign({ inv:{}, tools:[], built:[], owned:["Kädet"], piles:[], zones:{} }, load(KEY, {}));
 S.chars ??= [{ name:"Hahmo 1" }]; S.me ??= 0;
+const eqFrom = c => ({ back:["Reppu","Rinkka"].includes(c) ? c : null, hand:["Kori","Kärry"].includes(c) ? c : null });
+S.eq ??= eqFrom(S.carry); delete S.carry;
+for (const c of S.chars) { c.eq ??= eqFrom(c.carry); delete c.carry; }
 for (const b of S.built) if (b.name === "Sulatto ja paja") b.name = "Sulattamo";
 const save = () => store(KEY, S);
 
@@ -314,6 +323,40 @@ function say(t) { const m = document.getElementById("msg"); m.textContent = t; m
 const used = (inv, cont) => Object.entries(inv).reduce((s, [item, n]) => {
   if (!n) return s; const c = C.cap[cont]?.[C.size[item] || "Pieni"] || 0; return s + (c ? n / c : Infinity); }, 0);
 const fits = (inv, item, n, cont) => used({ ...inv, [item]:(inv[item] || 0) + n }, cont) <= 1.000001;
+// Mukana olevat kantotilat: selkä, kori/kärry ja vapaa käsi. Korin ja selkäesineen kanssa käteen mahtuu vain pieni.
+function bags(eq = S.eq) {
+  const out = [], add = (title, cap) => cap && out.push({ title, cap });
+  if (eq.back) add(eq.back, C.cap[eq.back]);
+  if (eq.hand) add(eq.hand, C.cap[eq.hand]);
+  if (eq.hand !== "Kärry") add("Käsi", eq.hand && eq.back ? { Pieni:1, Keski:0, Iso:0 } : C.cap["Kädet"]);
+  return out;
+}
+// Jakaa tavarat kantotiloihin; palauttaa [{Iso, Keski, Pieni}] tai null, jos eivät mahdu
+function pack(inv, eq = S.eq) {
+  const b = bags(eq), need = { Iso:0, Keski:0, Pieni:0 };
+  for (const [item, n] of Object.entries(inv)) if (n > 0) need[need[C.size[item]] === undefined ? "Pieni" : C.size[item]] += n;
+  const rec = (k, I, M, P) => {
+    if (I <= 0 && M <= 0 && P <= 0) return b.slice(k).map(() => ({ Iso:0, Keski:0, Pieni:0 }));
+    if (k === b.length) return null;
+    const c = b[k].cap;
+    for (let i = Math.min(I, c.Iso); i >= 0; i--) for (let m = Math.min(M, c.Keski); m >= 0; m--) {
+      const free = 1 - (i ? i / c.Iso : 0) - (m ? m / c.Keski : 0); if (free < -1e-6) continue;
+      const p = Math.min(P, Math.floor(free * c.Pieni + 1e-6)), rest = rec(k + 1, I - i, M - m, P - p);
+      if (rest) return [{ Iso:i, Keski:m, Pieni:p }, ...rest];
+    }
+    return null;
+  };
+  return rec(0, need.Iso, need.Keski, need.Pieni);
+}
+const fitsMe = (item, n, eq = S.eq) => !!pack({ ...S.inv, [item]:(S.inv[item] || 0) + n }, eq);
+const slots = c => c.Pieni || c.Iso;
+const slotWidth = (c, size) => size === "Pieni" ? 1 : c[size] ? slots(c) / c[size] : slots(c);
+function fill() {
+  const b = bags(), a = pack(S.inv); if (!a) return 1;
+  let u = 0, all = 0; b.forEach((x, k) => { all += slots(x.cap); for (const z in a[k]) u += a[k][z] * slotWidth(x.cap, z); });
+  return all ? u / all : 0;
+}
+const carryName = () => [S.eq.back, S.eq.hand].filter(Boolean).join(" + ") || "Kädet";
 
 // ---------- Kartta ja sijainti ----------
 let follow = true, pos = null, testMode = false, target = null, map, me, areas = [], fetched = null, fetching = false, tab = "Alue";
@@ -673,11 +716,25 @@ function fromChest(item) {
   const no = canCarry(item, 1); if (no) return say(no);
   sound("pick"); if (!--chest.inv[item]) delete chest.inv[item]; S.inv[item] = (S.inv[item] || 0) + 1; save(); render();
 }
-const has = (name, at = here()) => S.tools.includes(name) || !!(at && S.built.some(b => b.name === name && dist(at, b.p) <= 30));
+const has = (name, at = here()) => S.tools.some(t => t.n === name) || !!(at && S.built.some(b => b.name === name && dist(at, b.p) <= 30));
 const list = v => String(v).split(",").map(x => x.trim()).filter(Boolean);
+function durability(r) {
+  if (num(r["Kestävyys"])) return num(r["Kestävyys"]);
+  const [h, ...d] = DEFAULTS.PeliReseptit, same = d.filter(x => x[0] === r.Tuote);
+  return num((same.find(x => x[3] === r.Aine1) || same[0])?.[h.indexOf("Kestävyys")]) || 10;
+}
+const newTool = (n, max) => ({ n, left:max, max });
+S.tools = S.tools.map(t => typeof t === "string" ? newTool(t, durability({ Tuote:t, Aine1:"Kuivat luut" })) : t);
+// Yksi valmistunut kappale kuluttaa työkalua yhden; loppuun kulunut hajoaa
+function wear(name) {
+  const t = S.tools.filter(t => t.n === name).sort((a, b) => a.left - b.left)[0]; if (!t) return;
+  if (--t.left <= 0) { S.tools.splice(S.tools.indexOf(t), 1); setTimeout(() => say(`${name} meni rikki.`), 50); }
+}
+const toolOf = j => j.type !== "craft" && C.spawn.find(x => x.Esine === j.name)?.["Työkalu"];
+const wearFor = j => j.type === "craft" ? list(j.r.Vaatii).forEach(wear) : toolOf(j) && wear(toolOf(j));
 function canCarry(item, n) {
-  if (S.carry === "Kärry" && !("Tie" in typesAt(here()))) return "Kärry kulkee vain tiellä.";
-  if (!fits(S.inv, item, n, S.carry)) return `${S.carry}: ei mahdu.`;
+  if (S.eq.hand === "Kärry" && !("Tie" in typesAt(here()))) return "Kärry kulkee vain tiellä.";
+  if (!fitsMe(item, n)) return `${carryName()}: ei mahdu.`;
   return "";
 }
 // Kaikki samassa kohdassa (6 m) olevat esineet; jos niitä on useita, näytetään valikko
@@ -747,10 +804,22 @@ function putDown(items, at) {
   }
 }
 function deliver(r, at) {
-  if (r.Tyyppi === "työkalu") { if (!S.tools.includes(r.Tuote)) S.tools.push(r.Tuote); }
+  if (r.Tyyppi === "työkalu") S.tools.push(newTool(r.Tuote, durability(r)));
   else if (r.Tyyppi === "rakennelma") { S.built.push({ name:r.Tuote, p:at.slice() }); mark(S.built.at(-1)); }
   else if (r.Tyyppi === "väline") { if (!S.owned.includes(r.Tuote)) S.owned.push(r.Tuote); }
   else putDown({ [r.Tuote]:num(r.Tulos) || 1 }, at);
+}
+// Liikkeessä tehty tai peruttu: viereiseen arkkuun, muuten mukaan, ja loput maahan
+function give(items, at) {
+  for (const [item, count] of Object.entries(items)) for (let k = 0; k < count; k++) {
+    if (!nearChests(at).some(c => fits(c.inv, item, 1, "Arkku")) && fitsMe(item, 1)) S.inv[item] = (S.inv[item] || 0) + 1;
+    else putDown({ [item]:1 }, at);
+  }
+}
+const isBuilding = j => j.type === "craft" && j.r.Tyyppi === "rakennelma";
+const movable = j => j.type === "craft" && !isBuilding(j);
+function deliverOwn(r, at) {
+  if (r.Tyyppi === "materiaali") give({ [r.Tuote]:num(r.Tulos) || 1 }, at); else deliver(r, at);
 }
 // Työaika minuutteina: käytössä olevasta taulukosta, muuten oletuksista
 function minutes(sheet, key, name) {
@@ -769,7 +838,7 @@ function craft(i) {
   if (r.Tuote === "Päämaja" && hq()) return say("Sinulla on jo päämaja.");
   if (missing(r).length) return;
   S.job = { type:"craft", r:{ ...r }, name:r.Tuote, p:at.slice(), done:0, total:craftTime(r), refund:consume(r, at, [S.inv]), repeat:r.Tyyppi === "materiaali", last:Date.now() };
-  say(`Aloitit: ${r.Tuote} (${clock(S.job.total)})`); save(); syncMap(); render();
+  say(`Aloitit: ${r.Tuote} (${clock(S.job.total)})${movable(S.job) ? ". Voit liikkua." : ". Pysy lähellä."}`); save(); syncMap(); render();
 }
 function gather(item) {
   const at = here(); if (!at) return;
@@ -779,16 +848,16 @@ function gather(item) {
 }
 function cancelJob() {
   if (!S.job) return;
-  if (S.job.refund) putDown(S.job.refund, S.job.p);
+  if (S.job.refund) movable(S.job) ? give(S.job.refund, here() || S.job.p) : putDown(S.job.refund, S.job.p);
   if (S.job.zone) S.zones[S.job.zone]?.items.push({ n:S.job.name, p:S.job.p });
   S.job = null; save(); syncMap(); render();
 }
 function finishOwn() {
-  const j = S.job;
-  if (j.type === "craft") { S.job = null; deliver(j.r, j.p); }
+  const j = S.job; wearFor(j);
+  if (j.type === "craft") { S.job = null; deliverOwn(j.r, movable(j) ? here() || j.p : j.p); }
   else {
-    if (fits(S.inv, j.name, 1, S.carry)) S.inv[j.name] = (S.inv[j.name] || 0) + 1; else putDown({ [j.name]:1 }, j.p);
-    if (j.type === "gather") j.done = 0; else S.job = null;
+    if (fitsMe(j.name, 1)) S.inv[j.name] = (S.inv[j.name] || 0) + 1; else putDown({ [j.name]:1 }, j.p);
+    if (j.type === "gather" && (!toolOf(j) || has(toolOf(j), j.p))) j.done = 0; else S.job = null;
   }
   say("Valmis: " + j.name); save(); syncMap(); render();
 }
@@ -815,7 +884,7 @@ function work(c, seconds) {
       const m = missing(j.r, j.p, bagsFor(c)); if (m.length) { j.note = "Odottaa: " + m.join(", "); break; }
       consume(j.r, j.p, bagsFor(c)); j.running = true; j.done = 0; changed = true;
     }
-    const tool = j.type === "gather" && C.spawn.find(x => x.Esine === j.name)?.["Työkalu"];
+    const tool = toolOf(j);
     if (tool && !has(tool, j.p)) { j.note = "Työkalu puuttuu: " + tool; break; }
     if (!feed(c, "food", FOOD)) { j.note = "Nälkäinen: jätä viereen ruokaa"; break; }
     if (!feed(c, "water", DRINK)) { j.note = "Janoinen: jätä viereen juomavettä"; break; }
@@ -823,7 +892,9 @@ function work(c, seconds) {
     const step = rate ? Math.min(t, j.total - j.done, c.food / rate, c.water / rate) : Math.min(t, j.total - j.done);
     j.done += step; t -= step; if (rate) { c.food -= step * rate; c.water -= step * rate; }
     if (j.done >= j.total - 1e-6) {
-      if (j.type === "craft") deliver(j.r, j.p); else putDown({ [j.name]:1 }, j.p);
+      wearFor(j);
+      const own = c === S.chars[S.me];
+      if (j.type === "craft") own ? deliverOwn(j.r, j.p) : deliver(j.r, j.p); else own ? give({ [j.name]:1 }, j.p) : putDown({ [j.name]:1 }, j.p);
       j.made++; j.done = 0; j.running = j.type === "gather"; changed = true;
       say(`${c.name} sai valmiiksi: ${j.name}`);
       if (!j.repeat) c.job = null;
@@ -832,14 +903,27 @@ function work(c, seconds) {
   return changed;
 }
 let lastSave = 0, lastDraw = 0;
+// Poissaolon aikainen työ: sama laskenta kuin muilla hahmoilla (kuluttaa ruokaa ja vettä)
+function catchUp(seconds) {
+  const c = active(), j = S.job;
+  c.inv = S.inv; c.job = { ...j, running:true, repeat:j.type === "gather", made:0 };
+  work(c, seconds);
+  S.job = c.job; c.job = null;
+  if (S.job) { delete S.job.note; S.job.last = Date.now(); }
+  save(); syncMap(); render();
+}
 function tickJobs() {
   const now = Date.now(), factor = testMode ? setting("Testitilan ajan nopeutus", 60) : 1;
   let busy = false;
-  if (S.job) {   // oma työ etenee vain, kun olet paikalla
+  if (S.job) {   // rakentaminen ja keräys vaativat paikallaolon, muu valmistus etenee liikkeessäkin
     const dt = (now - S.job.last) / 1000; S.job.last = now; busy = true;
-    const at = here(); S.job.away = !at || dist(at, S.job.p) > 40;
-    const me = active(); S.job.tired = setting("Ruoan ja veden kulutus", 1) > 0 && (me.food <= 0 || me.water <= 0);
-    if (!S.job.away && !S.job.tired) { S.job.done += dt * factor; if (S.job.done >= S.job.total) finishOwn(); }
+    if (dt > 30) { if (movable(S.job) || !S.job.away) catchUp(Math.min(7 * 86400, dt) * factor); }
+    else {
+      const at = here(); if (movable(S.job)) S.job.away = false; else if (at) S.job.away = dist(at, S.job.p) > 40; else S.job.away ??= false;
+      const here_ok = movable(S.job) || (!!at && !S.job.away);
+      const me = active(); S.job.tired = setting("Ruoan ja veden kulutus", 1) > 0 && (me.food <= 0 || me.water <= 0);
+      if (here_ok && !S.job.tired) { S.job.done += dt * factor; if (S.job.done >= S.job.total) finishOwn(); }
+    }
   }
   for (const c of S.chars) if (c.job) {   // työläiset tekevät töitä myös pelin ollessa kiinni
     const dt = Math.min(7 * 86400, (now - c.job.last) / 1000); c.job.last = now; busy = true;
@@ -858,8 +942,8 @@ function tickNeeds() {   // kuluu vain, kun peli on auki
   showBars();
 }
 function showBars() {
-  const c = active(), h = used(S.inv, S.carry);
-  for (const [id, name, v] of [["water", "Vesi", c.water / maxNeed("water")], ["food", "Kylläisyys", c.food / maxNeed("food")], ["hands", S.carry, h]]) {
+  const c = active(), h = fill();
+  for (const [id, name, v] of [["water", "Vesi", c.water / maxNeed("water")], ["food", "Kylläisyys", c.food / maxNeed("food")], ["hands", carryName(), h]]) {
     const el = document.getElementById("b-" + id), pct = Math.round(Math.min(1, v) * 100);
     el.firstElementChild.style.width = pct + "%"; el.lastElementChild.textContent = `${name} ${pct} %`;
     el.classList.toggle("low", id !== "hands" && pct < 15);
@@ -910,6 +994,8 @@ function startAudio() {   // selain sallii äänet vasta kosketuksen jälkeen
   if (!document.hidden) ac.resume();
 }
 addEventListener("pointerdown", startAudio);
+addEventListener("pagehide", save);
+document.addEventListener("visibilitychange", () => { if (document.hidden) save(); });
 document.addEventListener("visibilitychange", () => { if (ac) document.hidden ? ac.suspend() : ac.resume(); });
 let stepFrom = null, stepTime = 0;
 function walked(p) {
@@ -924,18 +1010,21 @@ function playAs(i) {
   const home = hq()?.p, at = here();
   if (S.job) {
     const j = S.job;
-    cur.job = { ...j, type:j.type === "craft" ? "craft" : "gather", repeat:j.type !== "craft" || j.repeat, running:true, last:Date.now(), made:0 };
+    cur.job = { ...j, repeat:!!j.repeat, running:true, last:Date.now(), made:0 };
     delete cur.job.refund; delete cur.job.zone; cur.at = null;
   } else {
     cur.at = home || at;
     if (home && at && dist(at, home) > 30) { putDown(S.inv, at); S.inv = {}; say(`${cur.name} palasi päämajaan. Sen tavarat jäivät maahan.`); }
   }
-  cur.inv = S.inv; cur.carry = S.carry;
+  cur.inv = S.inv; cur.eq = S.eq;
+  let job = null;   // keskeneräinen työ jatkuu siitä, mihin se jäi
   if (next.job) {
-    if (next.job.type === "craft" && next.job.running) putDown(Object.fromEntries(parts(next.job.r)), next.job.p);
-    next.at = next.job.p; next.job = null;
+    const j = next.job;
+    if (j.type !== "craft" || j.running) job = { type:j.type, name:j.name, r:j.r, p:j.p, done:j.done, total:j.total, repeat:j.repeat, last:Date.now(), away:false,
+      ...(j.type === "craft" ? { refund:Object.fromEntries(parts(j.r)) } : {}) };
+    next.at = j.p; next.job = null;
   } else next.at = home || next.at || null;
-  S.me = i; S.inv = next.inv ?? {}; S.carry = next.carry ?? "Kädet"; S.at = next.at; S.job = null;
+  S.me = i; S.inv = next.inv ?? {}; S.eq = next.eq ?? eqFrom(); S.at = next.at; S.job = job;
   if (map && here()) { follow = false; map.setView(here(), 18); if (here() === pos) follow = true; }
   save(); syncMap(); render();
 }
@@ -946,7 +1035,7 @@ function buyChar() {
   if ((stock()["Kultakolikko"] || 0) < price) return say(`Tarvitset ${price} kultakolikkoa mukana tai vieressä.`);
   consume({ Aine1:"Kultakolikko", "Määrä1":price }, at, [S.inv]);
   const name = document.getElementById("charname").value.trim() || `Hahmo ${S.chars.length + 1}`;
-  S.chars.push({ name, inv:{}, carry:"Kädet", at:hq().p, food:maxNeed("food"), water:maxNeed("water") }); lastHtml = ""; save(); syncMap(); render(); say(name + " odottaa päämajassa.");
+  S.chars.push({ name, inv:{}, eq:eqFrom(), at:hq().p, food:maxNeed("food"), water:maxNeed("water") }); lastHtml = ""; save(); syncMap(); render(); say(name + " odottaa päämajassa.");
 }
 function switchUser(name) { save(); accounts.current = name; store("tilit", accounts); location.reload(); }
 function newUser() {
@@ -956,10 +1045,27 @@ function newUser() {
 }
 const progress = j => `${Math.floor(j.done / j.total * 100)} %, jäljellä ${clock(j.total - j.done)}${testMode ? " (testitilassa nopeutettu)" : ""}`;
 
-function carry(name) {
-  const old = S.carry; if (!C.cap[name]) return;
-  if (used(S.inv, name) > 1.000001) { render(); return say("Tavarat eivät mahdu. Laske ensin osa maahan."); }
-  S.carry = name; if (old !== name) save(); render();
+function equip(slot, name) {
+  const eq = { ...S.eq, [slot]:name || null };
+  if (!pack(S.inv, eq)) { lastHtml = ""; render(); return say("Tavarat eivät mahdu. Laske ensin osa maahan."); }
+  S.eq = eq; save(); showBars(); render();
+}
+// Inventaarioruudukko: yksi lohko jokaista kantotilaa kohti
+function gridHtml() {
+  const b = bags(), a = pack(S.inv);
+  if (!a) return "<p><b>Tavaroita on enemmän kuin mahtuu. Laske osa maahan.</b></p>";
+  const left = { Iso:[], Keski:[], Pieni:[] };
+  for (const [item, n] of Object.entries(S.inv)) for (let k = 0; k < n; k++) left[left[C.size[item]] ? C.size[item] : "Pieni"].push(item);
+  return b.map((x, k) => {
+    const n = slots(x.cap), cols = Math.min(5, Math.max(1, Math.ceil(n))); let cells = "", u = 0;
+    for (const z of ["Iso","Keski","Pieni"]) for (let q = 0; q < a[k][z]; q++) {
+      const w = slotWidth(x.cap, z), item = left[z].shift(); u += w;
+      cells += `<div class="slot full" style="flex-basis:${Math.min(w, cols) / cols * 100}%" title="${esc(item)}"><div>${icon(item, 34)}<span>${esc(item)}</span></div></div>`;
+    }
+    for (let q = 0; q < Math.floor(n - u + 1e-6); q++) cells += `<div class="slot" style="flex-basis:${100 / cols}%"><div></div></div>`;
+    const note = x.title === "Käsi" && x.cap.Iso === 0 && x.cap.Keski === 0 ? ", vain pieni esine" : x.title === "Kärry" ? ", ei pieniä" : "";
+    return `<div class="bag"><b>${esc(x.title)}</b><small> · ${n} ${n === 1 ? "paikka" : "paikkaa"}${note}</small><div class="grid" style="max-width:${cols * 68}px">${cells}</div></div>`;
+  }).join("");
 }
 function mark(b) { if (map) L.marker(b.p, { icon:sprite(b.name, 40), title:b.name }).addTo(map).bindTooltip(esc(b.name)); }
 S.built.forEach(mark);
@@ -979,7 +1085,7 @@ function render() {
   let h = "";
   if (tab === "Alue") {
     h += `<p>Esineet näkyvät kartalla. Kävele viereen (${setting("Keräilyetäisyys m", 20)} m) ja napauta esinettä.</p>`;
-    if (S.job) h += `<div class="row">${icon(S.job.name)}<div>Teet: ${esc(S.job.name)}<small>${S.job.away ? "Tauolla: palaa työpaikalle" : S.job.tired ? "Tauolla: syö ja juo ensin" : progress(S.job)}</small></div><button data-act="cancel">Keskeytä</button></div>`;
+    if (S.job) h += `<div class="row">${icon(S.job.name)}<div>Teet: ${esc(S.job.name)}<small>${S.job.away ? "Tauolla: palaa työpaikalle" : S.job.tired ? "Tauolla: syö ja juo ensin" : progress(S.job) + (movable(S.job) ? " · voit liikkua" : "")}</small></div><button data-act="cancel">Keskeytä</button></div>`;
     for (const c of S.chars) if (c.job) h += `<div class="row">${icon(c.job.name)}<div>${esc(c.name)}: ${esc(c.job.name)}<small>${esc(c.job.note || progress(c.job))} · valmiita ${c.job.made}</small></div></div>`;
     if (S.at) h += `<p><b>${esc(S.chars[S.me].name)} on ${hq() && dist(S.at, hq().p) < 5 ? "päämajassa" : "muualla"}${pos ? ` (${Math.round(dist(pos, S.at))} m)` : ""}.</b> Kävele luo, niin se on taas sinä.</p>`;
     const at = here(), kinds = at ? [...new Set(areas.filter(a => touches(at, a)).map(a => a.k.toLowerCase()))] : [];
@@ -991,13 +1097,17 @@ function render() {
     h += testMode ? `<p>Testitila: napauta karttaa. Katkoviiva = avaamaton alue.</p><p><button data-act="gps">Käytä oikeaa sijaintia</button> <button data-act="respawn">Arvo alueet uudelleen</button></p>` : `<p><button data-act="gps">Hae sijainti uudelleen</button> <button data-act="test">Testitila</button></p>`;
     h += "<small>Katso liikenne ja ympäristö. Älä juokse eläimen perässä tielle, jäälle tai muiden pihoille.</small>";
   } else if (tab === "Tavarat") {
-    h += `<div class="row">Kantoväline <select id="carry">${[...new Set(S.owned)].map(o => `<option ${o===S.carry?"selected":""}>${esc(o)}</option>`).join("")}</select></div>`;
+    const pick1 = (slot, label, none, names) => `<div class="row"><div>${label}</div><select id="eq-${slot}">${["", ...names.filter(o => S.owned.includes(o))].map(o => `<option value="${o}" ${o===(S.eq[slot]||"")?"selected":""}>${o || none}</option>`).join("")}</select></div>`;
+    h += "<h3>Inventaario</h3>" + pick1("back", "Selässä", "Ei mitään", ["Reppu","Rinkka"]) + pick1("hand", "Kädessä", "Vapaat kädet", ["Kori","Kärry"]) + gridHtml();
     const chest = nearChests()[0];
     for (const [i, n] of Object.entries(stock())) if (n && (FOOD[i] || DRINK[i])) h += row(`${i} × ${n}`, FOOD[i] ? "Ruoka: mukana tai vieressä" : "Juoma: mukana tai vieressä", "eat", i, FOOD[i] ? "Syö" : "Juo");
     for (const [i, n] of Object.entries(S.inv)) if (n) h += `<div class="row">${icon(i)}<div>${esc(i)} × ${n}<small>${esc(C.size[i] || "Pieni")}</small></div>${chest ? `<button data-act="store" data-arg="${esc(i)}">Arkkuun</button>` : ""}<button data-act="drop" data-arg="${esc(i)}">Maahan</button></div>`;
     if (chest) { h += `<h3>Arkku ${Math.round(used(chest.inv, "Arkku")*100)} % täynnä</h3>`; const c = Object.entries(chest.inv).filter(([, n]) => n > 0);
       for (const [i, n] of c) h += row(`${i} × ${n}`, C.size[i], "unstore", i, "Ota"); if (!c.length) h += "<small>Arkku on tyhjä.</small>"; }
-    for (const t of S.tools) h += row(t, "Työkalu");
+    h += "<h3>Työkalut</h3>";
+    for (const t of S.tools) h += `<div class="row">${icon(t.n)}<div>${esc(t.n)}<small>Kestävyys ${t.left} / ${t.max}</small><div class="dur"><i style="width:${Math.min(100, t.left / t.max * 100)}%"></i></div></div></div>`;
+    if (!S.tools.length) h += "<small>Ei työkaluja.</small>";
+    if (S.built.length) h += "<h3>Rakennelmat</h3>";
     for (const b of S.built) h += row(b.name, "Rakennelma");
     h += "<h3>Hahmot</h3>";
     S.chars.forEach((c, i) => { const state = i === S.me ? "Pelaat tällä" : c.job ? `Töissä: ${c.job.name}${c.job.note ? " · " + c.job.note : ""}` : hq() ? "Odottaa päämajassa" : "Joutilas";
@@ -1041,15 +1151,16 @@ function filterBook() { const t = query.trim().toLowerCase(); for (const e of do
   for (const g of document.querySelectorAll("#entries section")) g.hidden = !g.querySelector(".entry:not([hidden])"); }
 function bookHtml() {
   const names = [...new Set([...Object.keys(C.size), ...C.spawn.map(x => x.Esine), ...C.recipes.map(r => r.Tuote), ...C.animals.map(a => a["Eläin"])])].sort((a, b) => a.localeCompare(b, "fi"));
-  const GROUPS = ["Maasta löytyvät (alkuesineet)", "Työkalua vaativat (hakattavat ja kaivettavat)", "Eläimet ja eläimistä saatavat", "Valmistettavat", "Rakennettavat", "Muut"];
+  const GROUPS = ["Maasta löytyvät (alkuesineet)", "Työkalua vaativat (hakattavat ja kaivettavat)", "Eläimet ja eläimistä saatavat", "Valmistettavat", "Rakennettavat", "Muut", "Työkalut"];
   const group = n => { const r = C.recipes.find(r => r.Tuote === n), sp = C.spawn.find(x => x.Esine === n);
-    if (r) return r.Tyyppi === "rakennelma" ? 4 : 3; if (sp) return sp["Työkalu"] ? 1 : 0;
+    if (r) return r.Tyyppi === "työkalu" ? 6 : r.Tyyppi === "rakennelma" ? 4 : 3; if (sp) return sp["Työkalu"] ? 1 : 0;
     return C.animals.some(a => a["Eläin"] === n) || C.drops.some(d => d.Esine === n) ? 2 : 5; };
   const entry = n => {
     const info = [], made = C.recipes.filter(r => r.Tuote === n), animal = C.animals.find(a => a["Eläin"] === n);
     if (C.size[n]) info.push("Koko: " + C.size[n]);
     for (const x of C.spawn.filter(x => x.Esine === n)) info.push(`Löytyy: ${x.Alue}, osuus ${Math.round(num(x.Perus)*1000)/10} %${x["Työkalu"] ? ", vaatii: " + x["Työkalu"] : ""}`);
     for (const r of made) info.push({ html:`Valmistus${num(r.Tulos) > 1 ? " (" + esc(r.Tulos) + " kpl)" : ""}: ${recipeChips(r)}` });
+    for (const r of made) if (r.Tyyppi === "työkalu") info.push(`Kestävyys (${r.Aine1}): ${durability(r)} käyttöä`);
     const uses = [...new Set(C.recipes.filter(r => parts(r).some(([a]) => a === n) || list(r.Vaatii).includes(n)).map(r => r.Tuote))];
     if (uses.length) info.push({ html:"Tarvitaan: " + uses.map(u => chip(u, u)).join("") });
     const from = [...new Set(C.drops.filter(d => (d.Esine === "Luut" ? "Märät luut" : d.Esine) === n).map(d => d["Eläin"]))];
@@ -1058,7 +1169,7 @@ function bookHtml() {
     if (animal) info.push(`Eläin: ${animal.Alue}, pakenee ${animal["Pakonopeus km/h"]} km/h. Antaa: ${C.drops.filter(d => d["Eläin"] === n).map(d => d.Esine).join(", ")}`);
     return `<div class="row entry">${icon(n)}<div>${esc(n)}${info.map(i => i.html ? `<div class="chips">${i.html}</div>` : `<small>${esc(i)}</small>`).join("")}</div></div>`;
   };
-  return GROUPS.map((title, g) => { const items = names.filter(n => group(n) === g);
+  return [0,1,6,2,3,4,5].map(g => { const title = GROUPS[g], items = names.filter(n => group(n) === g);
     return items.length ? `<section><h3>${title}</h3>${items.map(entry).join("")}</section>` : ""; }).join("");
 }
 document.addEventListener("click", e => {
@@ -1093,7 +1204,7 @@ document.addEventListener("change", async e => {
     else { const v = parseFloat(i.value); if (isNaN(v)) delete S.my[k]; else S.my[k] = Math.min(+i.max, Math.max(+i.min, v)) / +i.dataset.f; }
     lastHtml = ""; save(); syncMap(); render(); return;
   }
-  if (e.target.id === "carry") carry(e.target.value);
+  if (e.target.id.startsWith("eq-")) equip(e.target.id.slice(3), e.target.value);
   if (e.target.id === "maptype") { S.my.Kartta = e.target.value; save(); syncMap(); if (e.target.value === "mml" && !mmlKey()) say("Lisää ensin API-avain alle. Siihen asti näkyy Arcade-kartta."); }
   if (e.target.id === "mmlkey") { S.my.mmlKey = e.target.value.trim(); save(); syncMap(); }
   if (e.target.id !== "file" || !e.target.files[0]) return;
@@ -1102,7 +1213,7 @@ document.addEventListener("change", async e => {
     for (const name of Object.keys(DEFAULTS)) {
       if (!wb.Sheets[name]) continue;
       const r = XLSX.utils.sheet_to_json(wb.Sheets[name], { header:1, raw:true, defval:"" });
-      const need = DEFAULTS[name][0].filter(c => c !== "Arvo" && c !== "Aika min");
+      const need = DEFAULTS[name][0].filter(c => c !== "Arvo" && c !== "Aika min" && c !== "Kestävyys");
       if (!need.every(c => r[0]?.includes(c))) return say(`Välilehdeltä ${name} puuttuu sarake. Vaaditaan: ${need.join(", ")}`);
       next[name] = r.map(x => x.map(v => typeof v === "string" ? v.trim() : v)); got.push(name);
     }
