@@ -109,7 +109,7 @@ Spawnaus: [["Esine","Alue","Perus","Iso alue","Arvo","Työkalu","Aika min"], ...
 Puu|Metsä|0.05|0.1||Kirves|20
 Pieni kivi|Kallio|0.2|0.4|||5
 Märät luut|Metsä|0.07|0.14|||5
-Keppi|Metsä|0.07|0.14|||5
+Keppi|Metsä|0.07|0.14||Puukko|0
 Risut|Metsä|0.15|0.3|||5
 Marjat|Metsä|0.1|0.2|||5
 Juuret|Metsä|0.08|0.16||Puukko|3
@@ -766,11 +766,13 @@ function take(id, i) {
   const tool = C.spawn.find(s => s.Esine === it.n)?.["Työkalu"];
   if (tool && !has(tool)) return say(`${it.n}: tarvitset työkalun ${tool}`);
   const no = canCarry(it.n, 1); if (no) return say(no);
-  if (tool) {
+  const timed = tool && minutes("Spawnaus", "Esine", it.n) > 0;   // aika 0 = heti mukaan
+  if (timed) {
     if (S.job) return say("Teet jo jotain.");
     S.zones[id].items.splice(i, 1); S.job = { type:"take", name:it.n, p:it.p, zone:id, done:0, total:takeTime(it.n), last:Date.now() };
-    say(`${it.n}: kestää ${clock(S.job.total)}. Pysy lähellä.`); save(); syncMap(); return render();
+    say(`${it.n}: kestää ${clock(S.job.total)}${testMode ? ` (testitilassa ${clock(S.job.total / setting("Testitilan ajan nopeutus", 60))})` : ""}. Pysy lähellä.`); save(); syncMap(); return render();
   }
+  if (tool) wear(tool);
   S.zones[id].items.splice(i, 1); S.inv[it.n] = (S.inv[it.n] || 0) + 1; sound("pick"); say("Otit: " + it.n); save(); syncMap(); render();
 }
 function drop(item) {
@@ -1075,6 +1077,8 @@ const chip = (name, text, bad) => `<span class="chip${bad ? " bad" : ""}">${icon
 function recipeChips(r, t) {   // t = käytettävissä olevat tavarat; puuttuvat punaisella
   return parts(r).map(([a, n]) => chip(a, `${n} ${a}`, t && (t[a] || 0) < n)).join("") + list(r.Vaatii).map(x => chip(x, "vaatii " + x, t && !has(x))).join("");
 }
+const CRAFT_CATS = ["Työkalut", "Ruoat ja ruoka-aineet", "Välineet", "Materiaalit", "Rakennettavat"];
+const craftCat = r => r.Tyyppi === "työkalu" ? 0 : r.Tyyppi === "rakennelma" ? 4 : r.Tyyppi === "väline" ? 2 : FOOD[r.Tuote] || ["Jauho","Suola"].includes(r.Tuote) ? 1 : 3;
 const TABS = ["Alue","Tavarat","Rakenna","Asetukset"];
 const row = (left, sub, act, arg, label) => `<div class="row">${icon(left.split(" × ")[0])}<div>${esc(left)}${sub ? `<small>${esc(sub)}</small>` : ""}</div>${act ? `<button data-act="${act}" data-arg="${esc(arg)}">${label}</button>` : ""}</div>`;
 function render() {
@@ -1089,7 +1093,7 @@ function render() {
     for (const c of S.chars) if (c.job) h += `<div class="row">${icon(c.job.name)}<div>${esc(c.name)}: ${esc(c.job.name)}<small>${esc(c.job.note || progress(c.job))} · valmiita ${c.job.made}</small></div></div>`;
     if (S.at) h += `<p><b>${esc(S.chars[S.me].name)} on ${hq() && dist(S.at, hq().p) < 5 ? "päämajassa" : "muualla"}${pos ? ` (${Math.round(dist(pos, S.at))} m)` : ""}.</b> Kävele luo, niin se on taas sinä.</p>`;
     const at = here(), kinds = at ? [...new Set(areas.filter(a => touches(at, a)).map(a => a.k.toLowerCase()))] : [];
-    const jobs = C.spawn.filter(x => x["Työkalu"] && String(x.Alue).toLowerCase().split(",").some(k => kinds.includes(k.trim())));
+    const jobs = C.spawn.filter(x => x["Työkalu"] && minutes("Spawnaus", "Esine", x.Esine) > 0 && String(x.Alue).toLowerCase().split(",").some(k => kinds.includes(k.trim())));
     if (!S.job && jobs.length) { h += "<h3>Hakkaa ja kaiva tässä</h3>";
       for (const x of jobs) h += row(x.Esine, `${clock(takeTime(x.Esine))} / kpl · vaatii ${x["Työkalu"]}`, has(x["Työkalu"]) ? "gather" : "", x.Esine, "Aloita"); }
     if (atLake()) h += row("Juomavesi", "Olet järven tai lammen rannalla", "lake", "", "Juo");
@@ -1117,9 +1121,10 @@ function render() {
     h += `<details id="book"><summary>Kaikki esineet ja tiedot</summary><input type="search" id="q" placeholder="Hae esinettä, aluetta tai raaka-ainetta"><div id="entries">${bookHtml()}</div></details>`;
   } else if (tab === "Rakenna") {
     h += `<small>Käyttää reppusi, ${setting("Valmistusetäisyys m", 50)} m sisällä olevat kasat ja vieressä olevan arkun.</small>`;
-    for (const [title, built] of [["Valmistettavat", false], ["Rakennettavat", true]]) {
+    for (const [cat, title] of CRAFT_CATS.entries()) {
+      if (!C.recipes.some(r => craftCat(r) === cat)) continue;
       h += `<h3>${title}</h3>`;
-      C.recipes.forEach((r, i) => { if ((r.Tyyppi === "rakennelma") !== built) return; const m = pos ? missing(r) : ["sijainti"];
+      C.recipes.forEach((r, i) => { if (craftCat(r) !== cat) return; const m = pos ? missing(r) : ["sijainti"];
         h += `<div class="row">${icon(r.Tuote)}<div>${esc(r.Tuote)}<small>${clock(craftTime(r))}</small><div class="chips">${recipeChips(r, stock() )}</div></div>${m.length ? "" : `<button data-act="craft" data-arg="${i}">Tee</button>`}</div>`; });
     }
   } else {
@@ -1131,9 +1136,12 @@ function render() {
       h += `<label class="row"><div>${k}</div><input type="range" data-set="${k}" data-f="100" min="0" max="100" step="5" value="${Math.round(volume(k) * 100)}"></label>`;
     h += `<h3>Kartta</h3><div class="row"><div>Karttapohja</div><select id="maptype">${MAPS.map(([v, n]) => `<option value="${v}" ${(S.my.Kartta && S.my.Kartta !== "pergamentti" ? S.my.Kartta : "arcade") === v ? "selected" : ""}>${n}</option>`).join("")}</select></div>`;
     h += `<div class="row"><input id="mmlkey" placeholder="Maanmittauslaitoksen API-avain" value="${esc(mmlKey())}" autocomplete="off"></div><small>Ilmakuva vaatii ilmaisen avaimen. Luo se osoitteessa omatili.maanmittauslaitos.fi. Avain tallentuu vain tähän puhelimeen.</small>`;
-    h += "<h3>Säädöt</h3>";
-    for (const [k, name, def, min, max, f = 1] of OPTIONS)
-      h += `<label class="row"><div>${name}</div><input type="number" data-set="${k}" data-f="${f}" min="${min}" max="${max}" value="${Math.round(setting(k, def) * f * 100) / 100}"></label>`;
+    const field = ([k, name, def, min, max, f = 1]) => `<label class="row"><div>${name}</div><input type="number" data-set="${k}" data-f="${f}" min="${min}" max="${max}" value="${Math.round(setting(k, def) * f * 100) / 100}"></label>`;
+    const isTest = o => o[0].startsWith("Testitilan");
+    h += `<h3>Testitila</h3><label class="row"><div>Testitila päällä<small>Hahmo liikkuu karttaa napauttamalla, työt nopeutuvat</small></div><input type="checkbox" id="testmode" ${testMode ? "checked" : ""}></label>`;
+    h += OPTIONS.filter(isTest).map(field).join("");
+    if (testMode) h += `<p><button data-act="respawn">Arvo alueet uudelleen</button></p>`;
+    h += "<h3>Säädöt</h3>" + OPTIONS.filter(o => !isTest(o)).map(field).join("");
     for (const [k, name] of CHECKS) h += `<label class="row"><div>${name}</div><input type="checkbox" data-set="${k}" ${setting(k, 0) ? "checked" : ""}></label>`;
     const sum = [1,2,3,4,5].reduce((x, n) => x + setting(`${n} esine %`, OPTIONS[n][2]), 0);
     h += `<small>Esinemäärien summa ${Math.round(sum*100)} %. Jos se ei ole 100, osuudet suhteutetaan.</small>`;
@@ -1151,9 +1159,9 @@ function filterBook() { const t = query.trim().toLowerCase(); for (const e of do
   for (const g of document.querySelectorAll("#entries section")) g.hidden = !g.querySelector(".entry:not([hidden])"); }
 function bookHtml() {
   const names = [...new Set([...Object.keys(C.size), ...C.spawn.map(x => x.Esine), ...C.recipes.map(r => r.Tuote), ...C.animals.map(a => a["Eläin"])])].sort((a, b) => a.localeCompare(b, "fi"));
-  const GROUPS = ["Maasta löytyvät (alkuesineet)", "Työkalua vaativat (hakattavat ja kaivettavat)", "Eläimet ja eläimistä saatavat", "Valmistettavat", "Rakennettavat", "Muut", "Työkalut"];
+  const GROUPS = ["Maasta löytyvät (alkuesineet)", "Työkalua vaativat (hakattavat ja kaivettavat)", "Eläimet ja eläimistä saatavat", "Materiaalit", "Rakennettavat", "Muut", "Työkalut", "Ruoat ja ruoka-aineet", "Välineet"];
   const group = n => { const r = C.recipes.find(r => r.Tuote === n), sp = C.spawn.find(x => x.Esine === n);
-    if (r) return r.Tyyppi === "työkalu" ? 6 : r.Tyyppi === "rakennelma" ? 4 : 3; if (sp) return sp["Työkalu"] ? 1 : 0;
+    if (r) return [6, 7, 8, 3, 4][craftCat(r)]; if (sp) return sp["Työkalu"] ? 1 : 0;
     return C.animals.some(a => a["Eläin"] === n) || C.drops.some(d => d.Esine === n) ? 2 : 5; };
   const entry = n => {
     const info = [], made = C.recipes.filter(r => r.Tuote === n), animal = C.animals.find(a => a["Eläin"] === n);
@@ -1169,7 +1177,7 @@ function bookHtml() {
     if (animal) info.push(`Eläin: ${animal.Alue}, pakenee ${animal["Pakonopeus km/h"]} km/h. Antaa: ${C.drops.filter(d => d["Eläin"] === n).map(d => d.Esine).join(", ")}`);
     return `<div class="row entry">${icon(n)}<div>${esc(n)}${info.map(i => i.html ? `<div class="chips">${i.html}</div>` : `<small>${esc(i)}</small>`).join("")}</div></div>`;
   };
-  return [0,1,6,2,3,4,5].map(g => { const title = GROUPS[g], items = names.filter(n => group(n) === g);
+  return [0,1,6,2,7,8,3,4,5].map(g => { const title = GROUPS[g], items = names.filter(n => group(n) === g);
     return items.length ? `<section><h3>${title}</h3>${items.map(entry).join("")}</section>` : ""; }).join("");
 }
 document.addEventListener("click", e => {
@@ -1204,6 +1212,7 @@ document.addEventListener("change", async e => {
     else { const v = parseFloat(i.value); if (isNaN(v)) delete S.my[k]; else S.my[k] = Math.min(+i.max, Math.max(+i.min, v)) / +i.dataset.f; }
     lastHtml = ""; save(); syncMap(); render(); return;
   }
+  if (e.target.id === "testmode") { e.target.checked ? startTest() : startGps(); lastHtml = ""; render(); }
   if (e.target.id.startsWith("eq-")) equip(e.target.id.slice(3), e.target.value);
   if (e.target.id === "maptype") { S.my.Kartta = e.target.value; save(); syncMap(); if (e.target.value === "mml" && !mmlKey()) say("Lisää ensin API-avain alle. Siihen asti näkyy Arcade-kartta."); }
   if (e.target.id === "mmlkey") { S.my.mmlKey = e.target.value.trim(); save(); syncMap(); }
